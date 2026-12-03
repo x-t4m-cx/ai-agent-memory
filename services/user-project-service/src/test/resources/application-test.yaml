@@ -1,0 +1,24 @@
+# Тестовый профиль: сниженные параметры Argon2id для ускорения тестов.
+# Производственные значения заданы в application.yaml и проверяются отдельным тестом.
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+app:
+  security:
+    argon2:
+      memory-kb: 16384
+      iterations: 2
+  internal:
+    api-key: test-internal-api-key
+
+logging:
+  level:
+    com.agentmemory.user_project_service: WARN
+    org.springframework.security: WARN

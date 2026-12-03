@@ -1,10 +1,21 @@
 package com.agentmemory.user_project_service.entity;
 
 import com.agentmemory.user_project_service.entity.id.ProjectMemberId;
-import jakarta.persistence.*;
+import jakarta.persistence.Column;
+import jakarta.persistence.EmbeddedId;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.MapsId;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
 
 import java.time.Instant;
 
+/**
+ * Участие разработчика в проекте.
+ */
 @Entity
 @Table(name = "project_members")
 public class ProjectMember {

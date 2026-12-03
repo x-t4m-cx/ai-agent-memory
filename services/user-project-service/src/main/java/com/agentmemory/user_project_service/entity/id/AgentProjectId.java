@@ -34,10 +34,13 @@ public class AgentProjectId implements Serializable {
 
     @Override
     public boolean equals(Object object) {
-        if (this == object) return true;
-        if (!(object instanceof AgentProjectId that)) return false;
-        return Objects.equals(agentId, that.agentId)
-                && Objects.equals(projectId, that.projectId);
+        if (this == object) {
+            return true;
+        }
+        if (!(object instanceof AgentProjectId that)) {
+            return false;
+        }
+        return Objects.equals(agentId, that.agentId) && Objects.equals(projectId, that.projectId);
     }
 
     @Override

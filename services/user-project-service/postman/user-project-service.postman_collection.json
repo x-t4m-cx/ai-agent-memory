@@ -1,0 +1,1880 @@
+{
+  "info": {
+    "name": "AI Agent Memory · user-project-service (demo)",
+    "description": "Сквозная демонстрация сервиса user-project-service: регистрация и вход (ФТ1–ФТ2), сессии, проекты и участники (ФТ3–ФТ4, ФТ6), ИИ-агенты и привязка (ФТ5), внутренний API проверки доступа (ФТ7), отзыв доступа, жизненный цикл сессии (НФТ1).\n\nЗАПУСК: импортируйте коллекцию и окружение, выберите окружение и нажмите Run (весь collection, строго по порядку). Первый запрос «00 · Health и инициализация» создаёт уникальные demo-логины для текущего запуска, поэтому повторные прогоны не конфликтуют.\n\nТребования: запущенный сервис на {{baseUrl}} с INTERNAL_API_KEY, совпадающим с переменной окружения internalApiKey (по умолчанию demo-internal-key), и доступная PostgreSQL с применёнными Liquibase-миграциями. Подробнее — postman/README.md.\n\nПеременные окружения: baseUrl (http://localhost:8081), internalApiKey (demo-internal-key), idleWaitSeconds (0 — необязательный сценарий истечения по неактивности).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8081" },
+    { "key": "internalApiKey", "value": "demo-internal-key" },
+    { "key": "idleWaitSeconds", "value": "0" },
+    { "key": "runSuffix", "value": "" },
+    { "key": "adminLogin", "value": "" },
+    { "key": "adminPassword", "value": "Str0ng!Password#2026" },
+    { "key": "adminFullName", "value": "Demo Admin" },
+    { "key": "dev1Login", "value": "" },
+    { "key": "dev1Password", "value": "Str0ng!Password#2026" },
+    { "key": "dev2Login", "value": "" },
+    { "key": "dev2Password", "value": "Str0ng!Password#2026" },
+    { "key": "adminToken", "value": "" },
+    { "key": "dev1Token", "value": "" },
+    { "key": "dev2Token", "value": "" },
+    { "key": "adminId", "value": "" },
+    { "key": "dev1Id", "value": "" },
+    { "key": "dev2Id", "value": "" },
+    { "key": "projectId", "value": "" },
+    { "key": "project2Id", "value": "" },
+    { "key": "agentId", "value": "" },
+    { "key": "agentApiKey", "value": "" },
+    { "key": "dev2AgentId", "value": "" },
+    { "key": "idleToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "00 · Health и инициализация",
+      "description": "Проверка доступности сервиса и подготовка уникальных логинов для текущего прогона. Выполняется первым при запуске всей коллекции.",
+      "item": [
+        {
+          "name": "00.1 Health check + инициализация demo-переменных",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const suffix = String(Date.now()).slice(-8);",
+                  "pm.collectionVariables.set('runSuffix', suffix);",
+                  "pm.collectionVariables.set('adminLogin', 'demo_admin_' + suffix);",
+                  "pm.collectionVariables.set('dev1Login', 'demo_dev1_' + suffix);",
+                  "pm.collectionVariables.set('dev2Login', 'demo_dev2_' + suffix);",
+                  "['adminToken','dev1Token','dev2Token','adminId','dev1Id','dev2Id','projectId','project2Id','agentId','agentApiKey','dev2AgentId','idleToken'].forEach(function (key) {",
+                  "  pm.collectionVariables.set(key, '');",
+                  "});",
+                  "pm.collectionVariables.set('adminPassword', 'Str0ng!Password#2026');",
+                  "pm.collectionVariables.set('dev1Password', 'Str0ng!Password#2026');",
+                  "pm.collectionVariables.set('dev2Password', 'Str0ng!Password#2026');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Сервис доступен (200 OK)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test('Health status = UP', function () {",
+                  "  pm.expect(pm.response.json().status).to.eql('UP');",
+                  "});",
+                  "pm.test('Сгенерированы уникальные demo-логины', function () {",
+                  "  pm.expect(pm.collectionVariables.get('adminLogin')).to.match(/^demo_admin_[0-9]{8}$/);",
+                  "  pm.expect(pm.collectionVariables.get('dev1Login')).to.not.eql(pm.collectionVariables.get('adminLogin'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/actuator/health",
+            "description": "Публичный health endpoint. Если запрос упал с ECONNREFUSED — сервис не запущен (см. postman/README.md)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 · Аутентификация и пользователи (ФТ1–ФТ2)",
+      "description": "Регистрация с ролью ADMIN/DEVELOPER, вход по логину и паролю, проверка сессии и прав на чтение пользователей.",
+      "item": [
+        {
+          "name": "01.1 Регистрация администратора (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('201 Created', function () { pm.response.to.have.status(201); });",
+                  "pm.test('роль ADMIN и уникальный логин', function () {",
+                  "  pm.expect(body.login).to.eql(pm.collectionVariables.get('adminLogin'));",
+                  "  pm.expect(body.roles).to.include('ADMIN');",
+                  "  pm.expect(body.enabled).to.be.true;",
+                  "});",
+                  "pm.test('в ответе нет пароля или его хэша', function () {",
+                  "  pm.expect(pm.response.text()).to.not.include('passwordHash');",
+                  "  pm.expect(pm.response.text()).to.not.include('password');",
+                  "});",
+                  "pm.collectionVariables.set('adminId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{adminLogin}}\",\"password\":\"{{adminPassword}}\",\"role\":\"ADMIN\",\"fullName\":\"{{adminFullName}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "01.2 Регистрация разработчика №1 (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('201 Created, роль DEVELOPER', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(body.roles).to.include('DEVELOPER');",
+                  "});",
+                  "pm.collectionVariables.set('dev1Id', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{dev1Login}}\",\"password\":\"{{dev1Password}}\",\"role\":\"DEVELOPER\",\"fullName\":\"Demo Developer 1\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "01.3 Регистрация разработчика №2 (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('201 Created', function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set('dev2Id', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{dev2Login}}\",\"password\":\"{{dev2Password}}\",\"role\":\"DEVELOPER\",\"fullName\":\"Demo Developer 2\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "01.4 Вход администратора (200, токен сессии)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, выдан Bearer-токен', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.tokenType).to.eql('Bearer');",
+                  "  pm.expect(body.token).to.be.a('string');",
+                  "  pm.expect(body.token.length).to.be.greaterThan(30);",
+                  "  pm.expect(body.idleTimeoutSeconds).to.be.greaterThan(0);",
+                  "});",
+                  "pm.test('токен выдан администратору', function () {",
+                  "  pm.expect(body.user.login).to.eql(pm.collectionVariables.get('adminLogin'));",
+                  "  pm.expect(body.user.roles).to.include('ADMIN');",
+                  "});",
+                  "pm.collectionVariables.set('adminToken', body.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{adminLogin}}\",\"password\":\"{{adminPassword}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "01.5 Вход разработчика №1 (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, выдан токен', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.token).to.be.a('string');",
+                  "  pm.expect(body.token.length).to.be.greaterThan(30);",
+                  "});",
+                  "pm.collectionVariables.set('dev1Token', body.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{dev1Login}}\",\"password\":\"{{dev1Password}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "01.6 Вход разработчика №2 (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, выдан токен', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.token).to.be.a('string');",
+                  "  pm.expect(body.token.length).to.be.greaterThan(30);",
+                  "});",
+                  "pm.collectionVariables.set('dev2Token', body.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{dev2Login}}\",\"password\":\"{{dev2Password}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "01.7 Текущий пользователь (GET /auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK и это администратор', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().login).to.eql(pm.collectionVariables.get('adminLogin'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "01.8 Список разработчиков (ADMIN, 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, оба разработчика в списке', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const logins = body.map(function (user) { return user.login; });",
+                  "  pm.expect(logins).to.include(pm.collectionVariables.get('dev1Login'));",
+                  "  pm.expect(logins).to.include(pm.collectionVariables.get('dev2Login'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/users?role=DEVELOPER"
+          }
+        },
+        {
+          "name": "01.9 Список пользователей разработчиком — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });",
+                  "pm.test('ошибка в формате ProblemDetail', function () {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/users"
+          }
+        },
+        {
+          "name": "01.10 Карточка пользователя (ADMIN → dev1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK, вернулся нужный пользователь', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('dev1Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/users/{{dev1Id}}"
+          }
+        },
+        {
+          "name": "01.11 Чужая карточка пользователя — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/users/{{dev1Id}}"
+          }
+        },
+        {
+          "name": "01.12 Вход с неверным паролем — 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized', function () { pm.response.to.have.status(401); });",
+                  "pm.test('сообщение не раскрывает, существует ли логин', function () {",
+                  "  pm.expect(pm.response.json().detail).to.eql('Неверный логин или пароль');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{adminLogin}}\",\"password\":\"DefinitelyWrong!Pass1\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "01.13 Повторная регистрация логина — 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict: логин занят', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{adminLogin}}\",\"password\":\"{{adminPassword}}\",\"role\":\"ADMIN\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        },
+        {
+          "name": "01.14 Регистрация со слабым паролем — 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('400 Bad Request и ошибка по полю password', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "  pm.expect(body.errors).to.have.property('password');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"weak_user_{{runSuffix}}\",\"password\":\"short\",\"role\":\"DEVELOPER\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/register"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 · Проекты (ФТ3–ФТ4)",
+      "description": "ADMIN создаёт/изменяет проекты; разработчик не может выполнять административные операции.",
+      "item": [
+        {
+          "name": "02.1 Создание проекта №1 (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('201 Created, владелец — администратор', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(body.createdBy.login).to.eql(pm.collectionVariables.get('adminLogin'));",
+                  "  pm.expect(body.memberCount).to.eql(0);",
+                  "});",
+                  "pm.collectionVariables.set('projectId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Memory Platform {{runSuffix}}\",\"description\":\"Долговременная память ИИ-агентов (demo)\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "02.2 Создание проекта №2 (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set('project2Id', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Isolated Project {{runSuffix}}\",\"description\":\"Проект, к которому dev1 не будет добавлен\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "02.3 ADMIN видит все проекты",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK и оба проекта в списке', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ids = body.map(function (project) { return project.id; });",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('projectId'));",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('project2Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "02.4 Обновление проекта (ADMIN, 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK, имя обновлено', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().name).to.include('[updated]');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Memory Platform {{runSuffix}} [updated]\",\"description\":\"Описание обновлено администратором\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "02.5 Разработчик не может создать проект — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Запрещённый проект\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "02.6 Разработчик не может изменить проект — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Другое имя\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 · Участники проекта (ФТ6, ФТ3)",
+      "description": "ADMIN добавляет/удаляет разработчиков; проверяется изоляция проектов между разработчиками.",
+      "item": [
+        {
+          "name": "03.1 ADMIN добавляет dev1 в проект (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created, добавлен dev1', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().userId).to.eql(pm.collectionVariables.get('dev1Id'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.2 Повторное добавление участника — 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict: уже участник', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.3 Добавление пользователя без роли DEVELOPER — 400",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400 Bad Request: у пользователя нет роли DEVELOPER', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{adminToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{adminId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.4 Список участников (ADMIN, 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, dev1 в участниках', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const logins = body.map(function (member) { return member.login; });",
+                  "  pm.expect(logins).to.include(pm.collectionVariables.get('dev1Login'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.5 Участник видит список участников (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK для участника проекта', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.6 Посторонний разработчик не видит участников — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members"
+          }
+        },
+        {
+          "name": "03.7 dev1 видит только свой проект",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, проект dev1 в списке', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ids = body.map(function (project) { return project.id; });",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('projectId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "03.8 dev2 не видит чужих проектов (пустой список)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK и пустой список проектов', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.have.lengthOf(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "03.9 dev2 не имеет доступа к чужому проекту — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "03.10 Несуществующий проект для постороннего — тоже 403 (без оракула существования)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden (не 404, чтобы не раскрывать существование проекта)', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/00000000-0000-0000-0000-000000000000"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 · ИИ-агенты и привязка к проекту (ФТ5, ФТ7)",
+      "description": "Разработчик создаёт агента (ключ показывается один раз) и привязывает только своего агента к своим проектам. Чужие агенты/проекты запрещены.",
+      "item": [
+        {
+          "name": "04.1 dev1 создаёт агента (201, API-ключ один раз)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('201 Created: ключ показан ровно один раз', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(body.apiKey).to.be.a('string');",
+                  "  pm.expect(body.apiKey.length).to.be.greaterThan(40);",
+                  "  pm.expect(body.agent.apiKeyPrefix.length).to.eql(12);",
+                  "});",
+                  "pm.test('в объекте агента нет открытого ключа и хэша', function () {",
+                  "  pm.expect(body.agent.apiKey).to.be.undefined;",
+                  "  pm.expect(body.agent.apiKeyHash).to.be.undefined;",
+                  "});",
+                  "pm.collectionVariables.set('agentId', body.agent.id);",
+                  "pm.collectionVariables.set('agentApiKey', body.apiKey);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"demo-agent-{{runSuffix}}\",\"description\":\"Агент демонстрации\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/agents"
+          }
+        },
+        {
+          "name": "04.2 dev2 создаёт своего агента (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', function () { pm.response.to.have.status(201); });",
+                  "pm.collectionVariables.set('dev2AgentId', pm.response.json().agent.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev2Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"dev2-agent-{{runSuffix}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/agents"
+          }
+        },
+        {
+          "name": "04.3 dev1 видит только своих агентов",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK: свой агент есть, чужого нет', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ids = body.map(function (agent) { return agent.id; });",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('agentId'));",
+                  "  pm.expect(ids).to.not.include(pm.collectionVariables.get('dev2AgentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/agents"
+          }
+        },
+        {
+          "name": "04.4 ADMIN видит всех агентов",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK: оба агента в списке', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const ids = body.map(function (agent) { return agent.id; });",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('agentId'));",
+                  "  pm.expect(ids).to.include(pm.collectionVariables.get('dev2AgentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/agents"
+          }
+        },
+        {
+          "name": "04.5 dev1 привязывает своего агента к своему проекту (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created, привязан нужный агент', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('agentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"agentId\":\"{{agentId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        },
+        {
+          "name": "04.6 Повторная привязка того же агента — 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('409 Conflict: агент уже привязан', function () { pm.response.to.have.status(409); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"agentId\":\"{{agentId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        },
+        {
+          "name": "04.7 dev2 не может привязать агента к чужому проекту — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden: нет доступа к проекту', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev2Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"agentId\":\"{{dev2AgentId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        },
+        {
+          "name": "04.8 dev1 не может привязать чужого агента — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden: агент создан другим пользователем', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{dev1Token}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"agentId\":\"{{dev2AgentId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        },
+        {
+          "name": "04.9 Агенты проекта (участник, 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, привязанный агент в списке', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.map(function (agent) { return agent.id; })).to.include(pm.collectionVariables.get('agentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        },
+        {
+          "name": "04.10 Посторонний не видит агентов проекта — 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('403 Forbidden', function () { pm.response.to.have.status(403); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 · Внутренний API проверки доступа (ФТ3, ФТ7)",
+      "description": "Служебные проверки, которые используют другие микросервисы: доступ пользователя и агента к проекту, проекты пользователя, аутентификация агента, интроспекция сессии. Защищено X-Internal-Api-Key.",
+      "item": [
+        {
+          "name": "05.1 Internal API без ключа — 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized без X-Internal-Api-Key', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        },
+        {
+          "name": "05.2 Internal API с неверным ключом — 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized с неверным ключом', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "wrong-key" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        },
+        {
+          "name": "05.3 ADMIN имеет доступ к любому проекту",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('allowed = true для администратора', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().allowed).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{adminId}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        },
+        {
+          "name": "05.4 Участник проекта имеет доступ",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('allowed = true для dev1 (участник)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().allowed).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        },
+        {
+          "name": "05.5 Посторонний разработчик доступа не имеет",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('allowed = false для dev2 (не участник)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().allowed).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev2Id}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        },
+        {
+          "name": "05.6 Привязанный агент имеет доступ к проекту",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('allowed = true и вернулся agentId', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.allowed).to.be.true;",
+                  "  pm.expect(body.agentId).to.eql(pm.collectionVariables.get('agentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"apiKey\":\"{{agentApiKey}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/agents"
+          }
+        },
+        {
+          "name": "05.7 Агент не имеет доступа к непривязанному проекту",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('allowed = false (валидный ключ, но нет привязки)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.allowed).to.be.false;",
+                  "  pm.expect(body.agentId).to.eql(pm.collectionVariables.get('agentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"apiKey\":\"{{agentApiKey}}\",\"projectId\":\"{{project2Id}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/agents"
+          }
+        },
+        {
+          "name": "05.8 Проекты пользователя (dev1)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, projectId в списке доступных', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.projectIds).to.include(pm.collectionVariables.get('projectId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }],
+            "url": "{{baseUrl}}/api/v1/internal/users/{{dev1Id}}/projects"
+          }
+        },
+        {
+          "name": "05.9 Аутентификация агента по API-ключу",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('active = true, есть проект и имя', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.active).to.be.true;",
+                  "  pm.expect(body.agentId).to.eql(pm.collectionVariables.get('agentId'));",
+                  "  pm.expect(body.projectIds).to.include(pm.collectionVariables.get('projectId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"apiKey\":\"{{agentApiKey}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/agents/authenticate"
+          }
+        },
+        {
+          "name": "05.10 Неверный API-ключ агента — active=false",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('200 OK, active = false, agentId = null', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.active).to.be.false;",
+                  "  pm.expect(body.agentId).to.be.null;",
+                  "  pm.expect(body.projectIds).to.have.lengthOf(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"apiKey\":\"invalid-api-key\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/agents/authenticate"
+          }
+        },
+        {
+          "name": "05.11 Интроспекция активной сессии dev1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('active = true, совпадают логин и роль', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.active).to.be.true;",
+                  "  pm.expect(body.login).to.eql(pm.collectionVariables.get('dev1Login'));",
+                  "  pm.expect(body.roles).to.include('DEVELOPER');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{dev1Token}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/sessions/introspect"
+          }
+        },
+        {
+          "name": "05.12 Интроспекция неизвестного токена — active=false",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('active = false для неизвестного токена', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.active).to.be.false;",
+                  "  pm.expect(body.userId).to.be.null;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"not-a-real-session-token\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/sessions/introspect"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 · Завершение сессии и отзыв доступа (НФТ1, ФТ6–ФТ7)",
+      "description": "Logout отзывает сессию (последующий запрос — 401). Удаление участника из проекта отзывает привязки его агентов и доступ к данным памяти.",
+      "item": [
+        {
+          "name": "06.1 Logout dev1 (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        },
+        {
+          "name": "06.2 Повторный logout идемпотентен (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content при повторном logout', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        },
+        {
+          "name": "06.3 Отозванный токен больше не работает — 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401 Unauthorized для отозванной сессии', function () { pm.response.to.have.status(401); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev1Token}}" }],
+            "url": "{{baseUrl}}/api/v1/projects"
+          }
+        },
+        {
+          "name": "06.4 Интроспекция отозванной сессии — active=false",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('active = false для отозванной сессии', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.active).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"token\":\"{{dev1Token}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/sessions/introspect"
+          }
+        },
+        {
+          "name": "06.5 ADMIN отвязывает агента dev1 (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/agents/{{agentId}}"
+          }
+        },
+        {
+          "name": "06.6 После отвязки агент не имеет доступа к памяти проекта",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('allowed = false для отвязанного агента', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.allowed).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"apiKey\":\"{{agentApiKey}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/agents"
+          }
+        },
+        {
+          "name": "06.7 ADMIN удаляет dev1 из проекта (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/members/{{dev1Id}}"
+          }
+        },
+        {
+          "name": "06.8 После удаления из проекта у dev1 нет доступа",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "pm.test('allowed = false для удалённого участника', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(body.allowed).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Internal-Api-Key", "value": "{{internalApiKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"userId\":\"{{dev1Id}}\",\"projectId\":\"{{projectId}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/internal/access/users"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 · Очистка demo-данных (ADMIN)",
+      "description": "Удаление проектов и logout всех сессий. Можно запускать повторно — демо-логины уникальны для каждого прогона.",
+      "item": [
+        {
+          "name": "07.1 Удаление проекта №1 (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "07.2 Удалённый проект — 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 Not Found', function () { pm.response.to.have.status(404); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}"
+          }
+        },
+        {
+          "name": "07.3 Удаление проекта №2 (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{project2Id}}"
+          }
+        },
+        {
+          "name": "07.4 Logout администратора (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        },
+        {
+          "name": "07.5 Logout dev2 (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('204 No Content', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{dev2Token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 · Опционально: завершение сессии по неактивности (НФТ1)",
+      "description": "Не входит в обычный прогон. Как продемонстрировать: перезапустите сервис с SESSION_IDLE_TIMEOUT=10s; выполните 08.1 (вход dev2); подождите 12+ секунд (в Collection Runner можно задать Delay=12000 мс); выполните 08.2. При default-настройках (без ожидания) 08.2 вернёт 200 — это ожидаемо. Чтобы автоматически ожидать, запустите папку 08 в Collection Runner с Delay=12000.",
+      "item": [
+        {
+          "name": "08.1 Вход dev2 для проверки неактивности",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK, выдан токен', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().token).to.be.a('string');",
+                  "  pm.expect(pm.response.json().token.length).to.be.greaterThan(30);",
+                  "});",
+                  "pm.collectionVariables.set('idleToken', pm.response.json().token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"login\":\"{{dev2Login}}\",\"password\":\"{{dev2Password}}\"}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "08.2 Проверка сессии после ожидания: 401 при SESSION_IDLE_TIMEOUT=10s",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const waitSeconds = Number(pm.variables.get('idleWaitSeconds') || 0);",
+                  "if (waitSeconds > 0) {",
+                  "  pm.test('401 после периода неактивности', function () { pm.response.to.have.status(401); });",
+                  "} else {",
+                  "  pm.test('Сессия активна (idleWaitSeconds=0 — проверка истечения пропущена)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{idleToken}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        }
+      ]
+    }
+  ]
+}

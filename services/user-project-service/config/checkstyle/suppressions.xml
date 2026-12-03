@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suppressions PUBLIC
+    "-//Checkstyle//DTD SuppressionFilter Configuration 1.2//EN"
+    "https://checkstyle.org/dtds/suppressions_1_2.dtd">
+<!--
+    Подавления Checkstyle для services/user-project-service.
+
+    Spring Data JPA формирует имена производных методов запросов из имён
+    свойств сущности, включая вложенные пути через подчёркивание
+    (`findAllByProject_Id`). Такие имена не соответствуют общему соглашению
+    camelCase, поэтому проверка MethodName подавляется только для пакета
+    repository. Остальные проверки действуют для репозиториев как обычно.
+-->
+<suppressions>
+    <suppress checks="MethodName" files=".*[\\/]repository[\\/][^\\/]*\.java$"/>
+</suppressions>

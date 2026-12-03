@@ -109,6 +109,37 @@ services:
     networks:
       - ai-memory-network
 
+  user-project-service:
+    build:
+      context: ./services/user-project-service
+      dockerfile: Dockerfile
+    container_name: ai-memory-user-project
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${USER_PROJECT_PORT:-8081}:8081"
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: "jdbc:postgresql://postgres:5432/user_project_db"
+      DB_USERNAME: user_project_app
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      USER_PROJECT_DB_PASSWORD: ${USER_PROJECT_DB_PASSWORD}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
+      SESSION_IDLE_TIMEOUT: ${SESSION_IDLE_TIMEOUT:-30m}
+      SESSION_ABSOLUTE_TIMEOUT: ${SESSION_ABSOLUTE_TIMEOUT:-12h}
+      SESSION_TOUCH_INTERVAL: ${SESSION_TOUCH_INTERVAL:-1m}
+      JAVA_OPTS: ${USER_PROJECT_JAVA_OPTS:--XX:MaxRAMPercentage=70}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    networks:
+      - ai-memory-network
+
 volumes:
   postgres_data:
   qdrant_data:

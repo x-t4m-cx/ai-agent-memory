@@ -1,12 +1,26 @@
 package com.agentmemory.user_project_service.entity;
 
-import jakarta.persistence.*;
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.Table;
 
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
 
+/**
+ * Проект, объединяющий разработчиков, ИИ-агентов и данные долговременной памяти.
+ */
 @Entity
 @Table(name = "projects")
 public class Project {
@@ -18,7 +32,7 @@ public class Project {
     @Column(name = "name", nullable = false)
     private String name;
 
-    @Column(name = "description")
+    @Column(name = "description", length = 2000)
     private String description;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -48,12 +62,25 @@ public class Project {
         createdAt = Instant.now();
     }
 
+    public void rename(String name, String description) {
+        this.name = name;
+        this.description = description;
+    }
+
     public void addMember(ProjectMember member) {
         members.add(member);
     }
 
+    public void removeMember(ProjectMember member) {
+        members.remove(member);
+    }
+
     public void addAgent(AgentProject agentProject) {
         agents.add(agentProject);
+    }
+
+    public void removeAgent(AgentProject agentProject) {
+        agents.remove(agentProject);
     }
 
     public UUID getId() {

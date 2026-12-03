@@ -34,10 +34,13 @@ public class ProjectMemberId implements Serializable {
 
     @Override
     public boolean equals(Object object) {
-        if (this == object) return true;
-        if (!(object instanceof ProjectMemberId that)) return false;
-        return Objects.equals(projectId, that.projectId)
-                && Objects.equals(userId, that.userId);
+        if (this == object) {
+            return true;
+        }
+        if (!(object instanceof ProjectMemberId that)) {
+            return false;
+        }
+        return Objects.equals(projectId, that.projectId) && Objects.equals(userId, that.userId);
     }
 
     @Override
