@@ -1,0 +1,10 @@
+fastapi==0.115.12
+anyio==4.16.0
+uvicorn==0.34.3
+pydantic==2.11.7
+pydantic-settings==2.10.1
+presidio-analyzer==2.2.360
+spacy==3.8.7
+regex==2025.7.34
+httpx==0.28.1
+prometheus-client==0.22.1

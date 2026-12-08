@@ -14,7 +14,7 @@
 
 - `user-project-service` — управление пользователями и проектами.
 - `embedding-service` — создание векторных представлений.
-- `anonymization-service` — обезличивание данных.
+- [`anonymization-service`](services/anonymization-service/README.md) — локальное обезличивание и извлечение фактов.
 - `conversation-memory-service` — работа с историей диалогов и памятью.
 - `search-warmup-service` — поиск и подготовка контекста.
 - `platform-service` — платформенные операции и взаимодействие компонентов.
